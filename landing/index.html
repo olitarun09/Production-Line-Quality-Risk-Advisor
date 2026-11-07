@@ -1,0 +1,1151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PLQRA - Production Line Quality Risk Advisor</title>
+  <meta name="description" content="Ranks production observations by failure risk so a quality team with limited capacity inspects the right ones first.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com/3.4.16"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"IBM Plex Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"IBM Plex Mono"', 'ui-monospace', 'monospace'],
+          },
+          colors: {
+            bg: '#07090c', surface: '#11141a', raised: '#181c23', edge: '#262b33',
+            ink: '#eef1f4', ink2: '#a3abb6', muted: '#6f7884',
+            accent: '#4fc3d9', high: '#e2685f', medium: '#d6a54a', low: '#46b27f',
+          },
+          maxWidth: { page: '1240px' },
+        },
+      },
+    }
+  </script>
+  <style>
+    html { scroll-behavior: smooth; }
+    body { background: #07090c; }
+    .num { font-variant-numeric: tabular-nums; }
+    .hair { border-color: rgba(255, 255, 255, 0.08); }
+
+    /* ---------- Glass ---------- */
+    .glass {
+      background: linear-gradient(180deg, rgba(255,255,255,0.065), rgba(255,255,255,0.025));
+      border: 1px solid rgba(255,255,255,0.09);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.08), 0 30px 80px -30px rgba(0,0,0,0.8);
+      -webkit-backdrop-filter: blur(22px) saturate(140%);
+      backdrop-filter: blur(22px) saturate(140%);
+    }
+    .glass-soft {
+      background: rgba(255,255,255,0.035);
+      border: 1px solid rgba(255,255,255,0.07);
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+    }
+    .glass-strong {
+      background: rgba(13,16,21,0.72);
+      border: 1px solid rgba(255,255,255,0.1);
+      -webkit-backdrop-filter: blur(28px) saturate(150%);
+      backdrop-filter: blur(28px) saturate(150%);
+    }
+
+    /* Pointer-following highlight on cards */
+    .spot { position: relative; isolation: isolate; }
+    .spot::before {
+      content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1; opacity: 0; transition: opacity .3s;
+      background: radial-gradient(420px circle at var(--x, 50%) var(--y, 50%), rgba(79,195,217,0.10), transparent 45%);
+    }
+    .spot::after {
+      content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .3s;
+      padding: 1px; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+      background: radial-gradient(260px circle at var(--x, 50%) var(--y, 50%), rgba(79,195,217,0.55), transparent 50%);
+    }
+    .spot:hover::before, .spot:hover::after { opacity: 1; }
+
+    /* Backdrop: light fields and a fading grid give the glass something to blur */
+    .field { position: absolute; border-radius: 9999px; filter: blur(90px); pointer-events: none; }
+    .grid-bg {
+      background-image: linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px);
+      background-size: 56px 56px;
+      -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 30%, transparent 75%);
+      mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 30%, transparent 75%);
+    }
+    .headline { background: linear-gradient(180deg, #ffffff 30%, #9aa3ae 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+    * { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.14) transparent; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 8px; }
+    :focus-visible { outline: 2px solid #4fc3d9; outline-offset: 2px; border-radius: 8px; }
+    input[type=range] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 4px; outline: none;
+      background: linear-gradient(to right, #4fc3d9 var(--fill, 12%), rgba(255,255,255,0.1) var(--fill, 12%)); }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%;
+      background: #eef1f4; border: 5px solid #0b0e12; box-shadow: 0 0 0 1px #4fc3d9, 0 4px 14px rgba(0,0,0,.5); cursor: grab; }
+    input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #eef1f4;
+      border: 4px solid #0b0e12; box-shadow: 0 0 0 1px #4fc3d9; cursor: grab; }
+
+    .queue-row[aria-selected="true"] { background: rgba(255,255,255,0.06); }
+    .queue-row[aria-selected="true"] .sel { opacity: 1; }
+    .tab[aria-selected="true"] { background: rgba(255,255,255,0.08); color: #eef1f4; }
+    .tab .bar { transform: scaleX(0); transform-origin: left; }
+    .tab[aria-selected="true"] .bar { animation: fill var(--dur, 6s) linear forwards; }
+    .tour-paused .tab .bar { animation-play-state: paused; }
+    .code-tab[aria-selected="true"] { color: #eef1f4; border-color: #4fc3d9; }
+    details[open] .chev { transform: rotate(45deg); }
+    .marquee { -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+    .k { color: #7cc7d6; } .s { color: #a9c98f; } .c { color: #6f7884; } .f { color: #e8c37a; } .n { color: #d79a8f; }
+
+    /* ---------- Torq, the mascot ---------- */
+    .torq { overflow: visible; filter: drop-shadow(0 14px 24px rgba(0,0,0,0.55)); }
+    .torq .eyes { transform-box: fill-box; transform-origin: center; transition: transform .12s ease-out; }
+    .torq .lids { transform-box: fill-box; transform-origin: center; }
+    .torq .eye { transition: fill .3s, height .2s, y .2s; }
+    .torq .arm-r { transform-box: fill-box; transform-origin: 10% 50%; transition: transform .3s; }
+    .torq .head { transform-box: fill-box; transform-origin: 50% 100%; transition: transform .35s cubic-bezier(.3,1.6,.5,1); }
+    .torq .dial { transition: stroke-dashoffset .6s cubic-bezier(.2,.7,.2,1), stroke .3s; }
+    .torq .beacon { transition: fill .3s; }
+    .torq.blink .lids { animation: blink .18s ease-in-out; }
+    .torq.wave .arm-r { animation: wave .9s ease-in-out; }
+    .torq.hop { animation: hop .5s cubic-bezier(.3,1.6,.5,1); }
+    .torq-btn:hover .torq .head, .torq-btn:focus-visible .torq .head { transform: rotate(-6deg); }
+    @keyframes blink { 50% { transform: scaleY(0.08); } }
+    @keyframes wave { 25% { transform: rotate(-28deg); } 55% { transform: rotate(8deg); } 80% { transform: rotate(-18deg); } }
+    @keyframes hop { 40% { transform: translateY(-10px); } }
+    @keyframes bob { 50% { transform: translateY(-5px); } }
+    @keyframes beacon { 50% { opacity: .35; } }
+    @media (prefers-reduced-motion: no-preference) {
+      .torq-float { animation: bob 3.2s ease-in-out infinite; }
+      .torq .beacon { animation: beacon 1.6s ease-in-out infinite; }
+    }
+
+    @keyframes fill { to { transform: scaleX(1); } }
+    @keyframes slide { to { transform: translateX(-50%); } }
+    @keyframes caret { 50% { opacity: 0; } }
+    @media (prefers-reduced-motion: no-preference) {
+      .ring { transition: stroke-dashoffset .7s cubic-bezier(.2,.7,.2,1), stroke .3s; }
+      .shot { transition: opacity .35s ease, transform .5s ease; }
+      .reveal { opacity: 0; transform: translateY(16px); transition: opacity .7s ease, transform .7s ease; }
+      .reveal.in { opacity: 1; transform: none; }
+      .track { animation: slide 38s linear infinite; }
+      .tilt { transition: transform .25s ease-out; }
+      .caret { animation: caret 1s steps(1) infinite; }
+    }
+  </style>
+</head>
+<body class="bg-bg font-sans text-ink antialiased selection:bg-accent/30">
+
+  <!-- Scroll progress -->
+  <div id="progress" class="fixed left-0 top-0 z-50 h-0.5 w-0 bg-accent"></div>
+
+  <!-- Navigation -->
+  <header class="fixed inset-x-0 top-3 z-40 px-3 sm:top-4 sm:px-6">
+    <nav id="nav" class="glass-soft mx-auto flex h-14 max-w-page items-center justify-between rounded-2xl px-3 pl-4 transition">
+      <a href="#" class="flex items-center gap-2.5" aria-label="PLQRA home">
+        <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="3"/>
+          <circle cx="12" cy="12" r="9" fill="none" stroke="#4fc3d9" stroke-width="3" stroke-linecap="round" stroke-dasharray="42 56.5" transform="rotate(-90 12 12)"/>
+        </svg>
+        <span class="font-semibold tracking-tight">PLQRA</span>
+      </a>
+      <div class="hidden items-center gap-1 text-sm text-ink2 lg:flex">
+        <a href="#tour" class="rounded-lg px-3 py-1.5 transition hover:bg-white/5 hover:text-ink">Product</a>
+        <a href="#capacity" class="rounded-lg px-3 py-1.5 transition hover:bg-white/5 hover:text-ink">Capacity</a>
+        <a href="#developers" class="rounded-lg px-3 py-1.5 transition hover:bg-white/5 hover:text-ink">Developers</a>
+        <a href="#models" class="rounded-lg px-3 py-1.5 transition hover:bg-white/5 hover:text-ink">Models</a>
+        <a href="#faq" class="rounded-lg px-3 py-1.5 transition hover:bg-white/5 hover:text-ink">FAQ</a>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="open-palette" class="hidden items-center gap-3 rounded-lg border hair bg-white/[0.03] py-1.5 pl-3 pr-1.5 text-sm text-muted transition hover:text-ink2 sm:flex" aria-label="Search pages">
+          Search
+          <kbd class="whitespace-nowrap rounded-md border hair bg-white/5 px-1.5 font-mono text-xs text-ink2"><span id="mod">Ctrl</span> K</kbd>
+        </button>
+        <a data-page="" href="http://localhost:8501/" class="whitespace-nowrap rounded-lg bg-ink px-3.5 py-2 text-sm font-medium text-bg transition hover:bg-white">Open the advisor</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ================= Hero ================= -->
+    <section id="hero" class="relative overflow-hidden pt-36 sm:pt-44">
+      <div class="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+        <div class="grid-bg absolute inset-0"></div>
+        <div class="field left-[8%] top-[18%] h-[380px] w-[380px] bg-[#1d6f80] opacity-40"></div>
+        <div class="field right-[6%] top-[34%] h-[420px] w-[420px] bg-[#27406b] opacity-40"></div>
+        <div class="field left-[38%] top-[62%] h-[320px] w-[520px] bg-[#4fc3d9] opacity-[0.12]"></div>
+        <div id="hero-spot" class="absolute inset-0 opacity-0 transition-opacity duration-500" style="background: radial-gradient(600px circle at var(--x) var(--y), rgba(79,195,217,0.08), transparent 60%)"></div>
+      </div>
+
+      <div class="mx-auto max-w-page px-4 text-center sm:px-8">
+        <a data-page="" href="http://localhost:8501/" class="glass-soft reveal inline-flex items-center gap-2 rounded-full py-1.5 pl-2 pr-4 text-sm text-ink2 transition hover:text-ink">
+          <span class="flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-xs">
+            <span id="status-dot" class="h-1.5 w-1.5 rounded-full bg-muted"></span><span id="status-short">Checking</span>
+          </span>
+          <span id="status-text">Python + Streamlit release, trained on AI4I 2020</span>
+          <span aria-hidden="true">→</span>
+        </a>
+        <h1 class="headline reveal mx-auto mt-7 max-w-4xl text-[44px] font-semibold leading-[1.02] tracking-[-0.035em] sm:text-[76px]">
+          Don’t inspect everything. Inspect smarter.
+        </h1>
+        <p class="reveal mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-ink2 sm:text-xl">
+          PLQRA scores every production observation for machine-failure risk and gives your quality team the
+          K inspections most likely to catch a real failure, with the reason behind each score.
+        </p>
+        <div class="reveal mt-9 flex flex-wrap items-center justify-center gap-3">
+          <a data-page="" href="http://localhost:8501/" class="group inline-flex items-center gap-2 rounded-xl bg-accent px-6 py-3.5 font-medium text-bg shadow-[0_8px_30px_-8px_rgba(79,195,217,0.6)] transition hover:brightness-110">
+            Open the advisor
+            <svg class="transition group-hover:translate-x-0.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </a>
+          <a data-page="prediction" href="http://localhost:8501/prediction" class="glass-soft rounded-xl px-6 py-3.5 font-medium text-ink transition hover:bg-white/[0.07]">Try the risk simulator</a>
+        </div>
+        <button data-copy="streamlit run app.py" class="copy reveal mx-auto mt-6 flex items-center gap-3 rounded-lg px-3 py-2 font-mono text-sm text-muted transition hover:text-ink2" aria-label="Copy the run command">
+          <span class="text-accent">$</span> streamlit run app.py
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+        </button>
+      </div>
+
+      <!-- Hero dashboard -->
+      <div class="mx-auto mt-14 max-w-[1120px] px-4 pb-10 sm:px-8 [perspective:1600px]">
+        <!-- Torq sits on the dashboard's top edge -->
+        <div class="relative z-10 mx-auto max-w-[1120px]">
+          <div id="torq-hero" class="absolute -top-[104px] right-6 hidden sm:block lg:right-14">
+            <div id="torq-hero-bubble" class="glass-strong pointer-events-none absolute bottom-3 right-[100px] w-60 translate-y-2 rounded-2xl rounded-br-md px-4 py-3 text-left text-sm leading-snug opacity-0 transition duration-300"></div>
+            <button id="torq-hero-btn" class="block" aria-label="Torq, the line inspector. Click for a tip."></button>
+          </div>
+        </div>
+        <div id="tilt" class="tilt reveal glass rounded-[22px] p-2">
+          <div class="overflow-hidden rounded-2xl border hair bg-[#0b0e13]/80">
+            <div class="flex items-center gap-4 border-b hair px-4 py-3">
+              <div class="flex gap-1.5" aria-hidden="true"><span class="h-3 w-3 rounded-full bg-white/10"></span><span class="h-3 w-3 rounded-full bg-white/10"></span><span class="h-3 w-3 rounded-full bg-white/10"></span></div>
+              <div class="mx-auto flex w-full max-w-sm items-center justify-center gap-2 rounded-md bg-white/[0.04] px-3 py-1 font-mono text-xs text-muted">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                <span><span id="hero-host">localhost:8501</span>/inspection</span>
+              </div>
+              <span class="hidden w-14 sm:block"></span>
+            </div>
+            <div class="grid lg:grid-cols-[1.25fr_1fr]">
+              <!-- Queue -->
+              <div class="border-b hair lg:border-b-0 lg:border-r">
+                <div class="flex items-center justify-between px-5 pb-3 pt-5">
+                  <div>
+                    <p class="text-left font-medium">Inspection queue</p>
+                    <p class="text-left text-sm text-muted">Top 8 of 2,000 held-out observations, Random Forest</p>
+                  </div>
+                  <span class="hidden rounded-md border hair px-2 py-1 font-mono text-xs text-ink2 sm:inline">K = 25</span>
+                </div>
+                <div class="grid grid-cols-[28px_1fr_1.3fr_60px] gap-3 border-y hair px-5 py-2 text-left text-xs text-muted">
+                  <span>#</span><span>Product ID</span><span>Failure risk</span><span class="text-right">Outcome</span>
+                </div>
+                <ul id="queue" role="listbox" aria-label="Top observations by risk" class="py-1 text-left"></ul>
+              </div>
+              <!-- Detail -->
+              <div class="p-6 text-left">
+                <div class="flex items-center gap-5">
+                  <svg width="132" height="132" viewBox="0 0 148 148" role="img" id="gauge" aria-label="High risk, 98.5%" class="shrink-0">
+                    <circle cx="74" cy="74" r="60" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="12"/>
+                    <circle id="gauge-ring" class="ring" cx="74" cy="74" r="60" fill="none" stroke="#e2685f" stroke-width="12" stroke-linecap="round" stroke-dasharray="377" stroke-dashoffset="377" transform="rotate(-90 74 74)"/>
+                    <text id="gauge-value" x="74" y="77" text-anchor="middle" fill="#eef1f4" font-family="IBM Plex Mono" font-size="26" font-weight="500">98.5%</text>
+                    <text x="74" y="99" text-anchor="middle" fill="#6f7884" font-family="IBM Plex Sans" font-size="12">failure risk</text>
+                  </svg>
+                  <div>
+                    <p class="flex items-center gap-2 text-sm text-high"><span class="h-2 w-2 rounded-full bg-high"></span><span id="q-band">High risk · #1</span></p>
+                    <p id="q-id" class="mt-1 font-mono text-2xl">L48571</p>
+                    <p class="mt-1 text-sm text-ink2">Product type <span id="q-type">L</span></p>
+                  </div>
+                </div>
+                <dl class="mt-6 grid grid-cols-3 gap-2">
+                  <div class="rounded-xl border hair bg-white/[0.02] p-3"><dt class="text-xs text-muted">Torque</dt><dd id="q-torque" class="num mt-1 font-mono text-sm">8.8 Nm</dd></div>
+                  <div class="rounded-xl border hair bg-white/[0.02] p-3"><dt class="text-xs text-muted">Tool wear</dt><dd id="q-wear" class="num mt-1 font-mono text-sm">142 min</dd></div>
+                  <div class="rounded-xl border hair bg-white/[0.02] p-3"><dt class="text-xs text-muted">Speed</dt><dd id="q-rpm" class="num mt-1 font-mono text-sm">2,737 rpm</dd></div>
+                </dl>
+                <div class="mt-3 rounded-xl border hair bg-white/[0.02] p-3">
+                  <p class="text-xs text-muted">Top factor (SHAP)</p>
+                  <p id="q-factor" class="mt-1 text-sm">Power</p>
+                </div>
+                <div class="mt-3 flex items-center justify-between rounded-xl border border-accent/25 bg-accent/[0.07] p-3">
+                  <p class="text-sm">Inspect now</p>
+                  <p class="text-sm text-ink2">inside K = 25</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="mt-4 text-center text-sm text-muted">Hover or tap a row. All rows are real scores from the trained model.</p>
+      </div>
+    </section>
+
+    <!-- ================= Stats ================= -->
+    <section class="relative">
+      <div class="mx-auto max-w-page px-4 py-10 sm:px-8">
+        <dl class="glass reveal grid grid-cols-2 gap-px overflow-hidden rounded-2xl md:grid-cols-4">
+          <div class="p-6"><dt class="text-sm text-muted">Observations analysed</dt><dd class="num mt-2 font-mono text-3xl" data-count="10000" data-format="int">0</dd></div>
+          <div class="border-l hair p-6"><dt class="text-sm text-muted">Real failures in top 25</dt><dd class="num mt-2 font-mono text-3xl"><span data-count="25" data-format="int">0</span><span class="text-muted"> / 25</span></dd></div>
+          <div class="border-t hair p-6 md:border-l md:border-t-0"><dt class="text-sm text-muted">ROC AUC, held-out</dt><dd class="num mt-2 font-mono text-3xl" data-count="0.980" data-format="3">0</dd></div>
+          <div class="border-l border-t hair p-6 md:border-t-0"><dt class="text-sm text-muted">Lift over random at K = 50</dt><dd class="num mt-2 font-mono text-3xl"><span data-count="28.8" data-format="1">0</span>×</dd></div>
+        </dl>
+      </div>
+      <!-- Stack marquee -->
+      <div class="marquee mx-auto max-w-page overflow-hidden px-4 pb-6 sm:px-8" aria-label="Built with">
+        <div class="track flex w-max gap-3 font-mono text-sm text-muted">
+          <!-- duplicated once for a seamless loop -->
+          <span class="glass-soft rounded-full px-4 py-2">Python 3.13</span><span class="glass-soft rounded-full px-4 py-2">Streamlit 1.57</span><span class="glass-soft rounded-full px-4 py-2">scikit-learn 1.8</span><span class="glass-soft rounded-full px-4 py-2">pandas</span><span class="glass-soft rounded-full px-4 py-2">SciPy</span><span class="glass-soft rounded-full px-4 py-2">Plotly</span><span class="glass-soft rounded-full px-4 py-2">SHAP 0.49</span><span class="glass-soft rounded-full px-4 py-2">joblib</span><span class="glass-soft rounded-full px-4 py-2">pytest</span><span class="glass-soft rounded-full px-4 py-2">AI4I 2020 dataset</span>
+          <span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">Python 3.13</span><span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">Streamlit 1.57</span><span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">scikit-learn 1.8</span><span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">pandas</span><span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">SciPy</span><span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">Plotly</span><span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">SHAP 0.49</span><span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">joblib</span><span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">pytest</span><span class="glass-soft rounded-full px-4 py-2" aria-hidden="true">AI4I 2020 dataset</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Features bento ================= -->
+    <section id="features" class="relative">
+      <div class="pointer-events-none absolute inset-0 -z-10 overflow-hidden"><div class="field left-[-6%] top-[20%] h-[360px] w-[360px] bg-[#1d6f80] opacity-25"></div></div>
+      <div class="mx-auto max-w-page px-4 py-24 sm:px-8">
+        <div class="reveal max-w-2xl">
+          <p class="text-sm font-medium text-accent">Platform</p>
+          <h2 class="mt-3 text-[36px] font-semibold leading-tight tracking-tight sm:text-[44px]">Everything between a sensor log and a decision</h2>
+          <p class="mt-4 text-lg text-ink2">Eight pages share one trained model, so a score in the simulator is the same score in the queue and in the report.</p>
+        </div>
+        <div class="mt-12 grid gap-4 md:grid-cols-6">
+          <a data-page="inspection" href="http://localhost:8501/inspection" class="spot glass reveal group rounded-2xl p-7 md:col-span-4">
+            <p class="text-sm text-accent">Inspection Prioritization</p>
+            <p class="mt-3 text-2xl font-semibold tracking-tight">Rank 2,000 observations, cut at your capacity</p>
+            <p class="mt-2 max-w-lg text-ink2">Set K and get the queue, Precision@K and the curve for every K, ready to export.</p>
+            <div class="mt-6 flex items-end gap-1.5" aria-hidden="true" id="mini-bars"></div>
+            <p class="mt-5 text-sm text-ink2 transition group-hover:text-ink">Open page →</p>
+          </a>
+          <a data-page="explainability" href="http://localhost:8501/explainability" class="spot glass reveal group rounded-2xl p-7 md:col-span-2">
+            <p class="text-sm text-accent">Explainability</p>
+            <p class="mt-3 text-xl font-semibold tracking-tight">See why a score is high</p>
+            <p class="mt-2 text-sm text-ink2">Exact SHAP values per reading for any observation, plus permutation importance.</p>
+            <p class="mt-5 text-xs text-muted">Permutation importance, Random Forest</p>
+            <div class="mt-2 space-y-2 font-mono text-xs">
+              <div class="flex items-center gap-2"><span class="w-24 shrink-0 text-muted">Rot. speed</span><span class="h-1.5 flex-1"><span class="block h-full rounded bg-accent" style="width:100%"></span></span><span class="w-10 text-right text-ink2">0.317</span></div>
+              <div class="flex items-center gap-2"><span class="w-24 shrink-0 text-muted">Temp diff</span><span class="h-1.5 flex-1"><span class="block h-full rounded bg-white/30" style="width:78%"></span></span><span class="w-10 text-right text-ink2">0.246</span></div>
+              <div class="flex items-center gap-2"><span class="w-24 shrink-0 text-muted">Wear × torque</span><span class="h-1.5 flex-1"><span class="block h-full rounded bg-white/30" style="width:53%"></span></span><span class="w-10 text-right text-ink2">0.169</span></div>
+              <div class="flex items-center gap-2"><span class="w-24 shrink-0 text-muted">Power</span><span class="h-1.5 flex-1"><span class="block h-full rounded bg-white/30" style="width:34%"></span></span><span class="w-10 text-right text-ink2">0.108</span></div>
+            </div>
+            <p class="mt-5 text-sm text-ink2 transition group-hover:text-ink">Open page →</p>
+          </a>
+          <a data-page="prediction" href="http://localhost:8501/prediction" class="spot glass reveal group rounded-2xl p-7 md:col-span-2">
+            <p class="text-sm text-accent">Risk simulator</p>
+            <p class="mt-3 text-xl font-semibold tracking-tight">Move a slider, watch the gauge</p>
+            <p class="mt-2 text-sm text-ink2">Five sensor sliders bounded to the observed range, and an inspect-or-not answer for your K.</p>
+            <p class="mt-5 text-sm text-ink2 transition group-hover:text-ink">Open page →</p>
+          </a>
+          <a data-page="models" href="http://localhost:8501/models" class="spot glass reveal group rounded-2xl p-7 md:col-span-2">
+            <p class="text-sm text-accent">Model training</p>
+            <p class="mt-3 text-xl font-semibold tracking-tight">Five models, one fair contest</p>
+            <p class="mt-2 text-sm text-ink2">Stratified 5-fold cross-validation, PR curves and confusion matrices side by side.</p>
+            <p class="mt-5 text-sm text-ink2 transition group-hover:text-ink">Open page →</p>
+          </a>
+          <a data-page="dataset" href="http://localhost:8501/dataset" class="spot glass reveal group rounded-2xl p-7 md:col-span-2">
+            <p class="text-sm text-accent">Your own data</p>
+            <p class="mt-3 text-xl font-semibold tracking-tight">Upload a CSV, retrain everything</p>
+            <p class="mt-2 text-sm text-ink2">Rows are validated with a reason for each rejection; models are cached per dataset.</p>
+            <p class="mt-5 text-sm text-ink2 transition group-hover:text-ink">Open page →</p>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Product tour ================= -->
+    <section id="tour" class="relative">
+      <div class="pointer-events-none absolute inset-0 -z-10 overflow-hidden"><div class="field right-[4%] top-[30%] h-[420px] w-[420px] bg-[#27406b] opacity-35"></div></div>
+      <div class="mx-auto max-w-page px-4 py-24 sm:px-8">
+        <div class="reveal text-center">
+          <p class="text-sm font-medium text-accent">Product tour</p>
+          <h2 class="mx-auto mt-3 max-w-2xl text-[36px] font-semibold leading-tight tracking-tight sm:text-[44px]">The real dashboard, page by page</h2>
+        </div>
+        <div class="reveal mt-10 flex justify-center">
+          <div id="tabs" role="tablist" class="glass-soft inline-flex max-w-full gap-1 overflow-x-auto rounded-xl p-1 text-sm"></div>
+        </div>
+        <div id="tour-frame" class="glass reveal mx-auto mt-8 max-w-[1120px] rounded-[22px] p-2">
+          <div class="overflow-hidden rounded-2xl border hair bg-bg">
+            <div class="flex items-center gap-4 border-b hair px-4 py-3">
+              <div class="flex gap-1.5" aria-hidden="true"><span class="h-3 w-3 rounded-full bg-white/10"></span><span class="h-3 w-3 rounded-full bg-white/10"></span><span class="h-3 w-3 rounded-full bg-white/10"></span></div>
+              <div class="mx-auto w-full max-w-sm truncate rounded-md bg-white/[0.04] px-3 py-1 text-center font-mono text-xs text-muted" id="tour-url">localhost:8501</div>
+              <a id="tour-open" data-page="" href="http://localhost:8501/" class="whitespace-nowrap text-xs text-accent hover:underline">Open page →</a>
+            </div>
+            <div class="relative aspect-[16/10]">
+              <img id="tour-img" class="shot absolute inset-0 h-full w-full object-cover object-top" src="assets/home.webp" alt="Overview page of the advisor">
+            </div>
+          </div>
+        </div>
+        <p id="tour-caption" class="mx-auto mt-6 max-w-2xl text-center text-ink2"></p>
+      </div>
+    </section>
+
+    <!-- ================= Capacity ================= -->
+    <section id="capacity" class="relative">
+      <div class="pointer-events-none absolute inset-0 -z-10 overflow-hidden"><div class="field left-[20%] top-[30%] h-[360px] w-[560px] bg-[#1d6f80] opacity-25"></div></div>
+      <div class="mx-auto grid max-w-page gap-10 px-4 py-24 sm:px-8 lg:grid-cols-[0.9fr_1.1fr] lg:items-center">
+        <div class="reveal">
+          <p class="text-sm font-medium text-accent">Inspection capacity</p>
+          <h2 class="mt-3 text-[36px] font-semibold leading-tight tracking-tight sm:text-[44px]">Set K. See what you catch.</h2>
+          <p class="mt-4 text-lg leading-relaxed text-ink2">Drag the capacity and see how many of the 68 real failures in the 2,000-row test set fall inside the top K, against picking at random.</p>
+          <div class="glass mt-8 rounded-2xl p-6">
+            <div class="flex items-baseline justify-between">
+              <label for="k" class="text-sm text-ink2">Inspections this shift</label>
+              <span class="num font-mono text-xl">K = <span id="k-val">25</span></span>
+            </div>
+            <input id="k" type="range" min="1" max="200" value="25" class="mt-5 w-full" aria-describedby="k-out">
+            <div class="mt-4 flex flex-wrap gap-2" role="group" aria-label="Preset capacities">
+              <button class="k-preset rounded-lg border hair px-3 py-1 font-mono text-xs text-ink2 transition hover:bg-white/5 hover:text-ink" data-k="10">10</button>
+              <button class="k-preset rounded-lg border hair px-3 py-1 font-mono text-xs text-ink2 transition hover:bg-white/5 hover:text-ink" data-k="25">25</button>
+              <button class="k-preset rounded-lg border hair px-3 py-1 font-mono text-xs text-ink2 transition hover:bg-white/5 hover:text-ink" data-k="50">50</button>
+              <button class="k-preset rounded-lg border hair px-3 py-1 font-mono text-xs text-ink2 transition hover:bg-white/5 hover:text-ink" data-k="68">68</button>
+              <button class="k-preset rounded-lg border hair px-3 py-1 font-mono text-xs text-ink2 transition hover:bg-white/5 hover:text-ink" data-k="100">100</button>
+              <button class="k-preset rounded-lg border hair px-3 py-1 font-mono text-xs text-ink2 transition hover:bg-white/5 hover:text-ink" data-k="200">200</button>
+            </div>
+            <div id="k-out" class="mt-6 grid grid-cols-3 gap-4 border-t hair pt-5" aria-live="polite">
+              <div><p class="text-sm text-muted">Caught</p><p class="num mt-1 font-mono text-2xl"><span id="k-hits">25</span><span class="text-muted"> / <span id="k-k">25</span></span></p></div>
+              <div><p class="text-sm text-muted">Precision@K</p><p id="k-prec" class="num mt-1 font-mono text-2xl text-accent">100%</p></div>
+              <div><p class="text-sm text-muted">Random finds</p><p id="k-rand" class="num mt-1 font-mono text-2xl">0.8</p></div>
+            </div>
+          </div>
+        </div>
+        <figure class="glass reveal rounded-2xl p-6">
+          <figcaption class="flex flex-wrap items-baseline justify-between gap-2">
+            <span class="font-medium">Precision@K on the test set</span>
+            <span class="flex items-center gap-4 text-xs text-ink2">
+              <span class="flex items-center gap-2"><span class="h-0.5 w-4 rounded bg-accent"></span>Random Forest</span>
+              <span class="flex items-center gap-2"><span class="w-4 border-t border-dashed border-muted"></span>Random 3.4%</span>
+            </span>
+          </figcaption>
+          <svg id="chart" class="mt-4 w-full cursor-crosshair touch-none" viewBox="0 0 560 280" role="img" aria-label="Precision at K from 1 to 200"></svg>
+          <p class="mt-2 text-xs text-muted">Drag across the chart to scrub K.</p>
+        </figure>
+      </div>
+    </section>
+
+    <!-- ================= Developers ================= -->
+    <section id="developers" class="relative">
+      <div class="mx-auto max-w-page px-4 py-24 sm:px-8">
+        <div class="reveal max-w-2xl">
+          <p class="text-sm font-medium text-accent">For developers</p>
+          <h2 class="mt-3 text-[36px] font-semibold leading-tight tracking-tight sm:text-[44px]">Plain Python you can read in an afternoon</h2>
+          <p class="mt-4 text-lg text-ink2">About 1,530 lines across a small <span class="font-mono text-base text-ink">src/</span> package, eight page scripts and 15 pytest tests.</p>
+        </div>
+        <div class="mt-12 grid gap-4 lg:grid-cols-[1.35fr_1fr]">
+          <!-- Code -->
+          <div class="glass reveal overflow-hidden rounded-2xl">
+            <div class="flex items-center justify-between border-b hair pr-3">
+              <div id="code-tabs" role="tablist" class="flex overflow-x-auto font-mono text-xs"></div>
+              <button class="copy-code flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted transition hover:bg-white/5 hover:text-ink" aria-label="Copy code">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                Copy
+              </button>
+            </div>
+            <pre class="overflow-x-auto p-5 font-mono text-[13px] leading-6 text-ink2"><code id="code"></code></pre>
+          </div>
+          <!-- Terminal -->
+          <div class="glass reveal flex flex-col overflow-hidden rounded-2xl">
+            <div class="flex items-center gap-2 border-b hair px-4 py-3">
+              <div class="flex gap-1.5" aria-hidden="true"><span class="h-2.5 w-2.5 rounded-full bg-white/10"></span><span class="h-2.5 w-2.5 rounded-full bg-white/10"></span><span class="h-2.5 w-2.5 rounded-full bg-white/10"></span></div>
+              <p class="ml-2 font-mono text-xs text-muted">terminal</p>
+              <button id="replay" class="ml-auto rounded-md px-2 py-1 text-xs text-muted transition hover:bg-white/5 hover:text-ink">Replay</button>
+            </div>
+            <pre id="term" class="min-h-[300px] flex-1 overflow-x-auto p-5 font-mono text-[13px] leading-6 text-ink2"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Models ================= -->
+    <section id="models" class="relative">
+      <div class="pointer-events-none absolute inset-0 -z-10 overflow-hidden"><div class="field right-[10%] top-[20%] h-[360px] w-[460px] bg-[#27406b] opacity-30"></div></div>
+      <div class="mx-auto max-w-page px-4 py-24 sm:px-8">
+        <div class="reveal flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+          <div class="max-w-2xl">
+            <p class="text-sm font-medium text-accent">Model comparison</p>
+            <h2 class="mt-3 text-[36px] font-semibold leading-tight tracking-tight sm:text-[44px]">Chosen by cross-validation, checked on unseen data</h2>
+          </div>
+          <div class="glass-soft inline-flex gap-1 self-start rounded-xl p-1 text-sm lg:self-auto" role="group" aria-label="Sort models by">
+            <button class="sort rounded-lg px-3 py-1.5 text-ink2 transition" data-sort="1">CV AP</button>
+            <button class="sort rounded-lg px-3 py-1.5 text-ink2 transition" data-sort="4">ROC AUC</button>
+            <button class="sort rounded-lg px-3 py-1.5 text-ink2 transition" data-sort="5">F1</button>
+          </div>
+        </div>
+        <div class="glass reveal mt-10 overflow-x-auto rounded-2xl">
+          <table class="w-full min-w-[720px] text-sm">
+            <thead class="text-left text-ink2">
+              <tr class="border-b hair">
+                <th class="px-6 py-4 font-medium">Model</th>
+                <th class="px-4 py-4 font-medium">CV average precision</th>
+                <th class="px-4 py-4 text-right font-medium">Test AP</th>
+                <th class="px-4 py-4 text-right font-medium">ROC AUC</th>
+                <th class="px-4 py-4 text-right font-medium">F1</th>
+                <th class="px-6 py-4 text-right font-medium">Precision@25</th>
+              </tr>
+            </thead>
+            <tbody id="model-rows" class="num font-mono text-ink2"></tbody>
+          </table>
+        </div>
+        <p class="reveal mt-4 text-sm text-muted">8,000 rows for 5-fold cross-validation, 2,000 held out. The test set is never used to pick the model.</p>
+      </div>
+    </section>
+
+    <!-- ================= FAQ ================= -->
+    <section id="faq">
+      <div class="mx-auto grid max-w-page gap-10 px-4 py-24 sm:px-8 lg:grid-cols-[0.8fr_1.2fr]">
+        <div class="reveal">
+          <p class="text-sm font-medium text-accent">FAQ</p>
+          <h2 class="mt-3 text-[36px] font-semibold leading-tight tracking-tight sm:text-[44px]">Questions engineers ask</h2>
+        </div>
+        <div class="reveal space-y-3">
+          <details class="glass-soft group rounded-2xl px-6 py-5" open>
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 font-medium">Why rank instead of predicting yes or no?<span class="chev text-xl text-muted transition">+</span></summary>
+            <p class="mt-3 leading-relaxed text-ink2">Failures are 3.39% of observations and a team can only check K of them. A ranked list puts the most likely failures first, so every inspection is spent where it matters most.</p>
+          </details>
+          <details class="glass-soft rounded-2xl px-6 py-5">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 font-medium">How do you stop the model from cheating?<span class="chev text-xl text-muted transition">+</span></summary>
+            <p class="mt-3 leading-relaxed text-ink2">The five failure-mode flags reveal the outcome, so they are excluded. Imputation, scaling and encoding live inside each scikit-learn Pipeline and are learned on training folds only.</p>
+          </details>
+          <details class="glass-soft rounded-2xl px-6 py-5">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 font-medium">Can I use my own production data?<span class="chev text-xl text-muted transition">+</span></summary>
+            <p class="mt-3 leading-relaxed text-ink2">Yes. Upload a CSV with the AI4I column names on the Dataset Explorer page. Invalid rows are rejected with a reason and all five models retrain on your data.</p>
+          </details>
+          <details class="glass-soft rounded-2xl px-6 py-5">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 font-medium">Does it replace the quality engineer?<span class="chev text-xl text-muted transition">+</span></summary>
+            <p class="mt-3 leading-relaxed text-ink2">No. It is decision support: it orders the work and explains each score. The final decision on what to inspect stays with the engineer.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= CTA ================= -->
+    <section class="relative">
+      <div class="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+        <div class="field left-[25%] top-[10%] h-[300px] w-[600px] bg-[#4fc3d9] opacity-[0.16]"></div>
+      </div>
+      <div class="mx-auto max-w-page px-4 pb-24 sm:px-8">
+        <div class="glass reveal overflow-hidden rounded-3xl px-6 py-16 text-center sm:px-12">
+          <h2 class="headline mx-auto max-w-2xl text-[36px] font-semibold leading-tight tracking-tight sm:text-[52px]">Start with the 25 that matter</h2>
+          <p class="mx-auto mt-4 max-w-xl text-lg text-ink2">Open the advisor and get today’s inspection queue in under a minute.</p>
+          <div class="mt-8 flex flex-wrap justify-center gap-3">
+            <a data-page="" href="http://localhost:8501/" class="group inline-flex items-center gap-2 rounded-xl bg-accent px-6 py-3.5 font-medium text-bg shadow-[0_8px_30px_-8px_rgba(79,195,217,0.6)] transition hover:brightness-110">
+              Open the advisor
+              <svg class="transition group-hover:translate-x-0.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </a>
+            <a data-page="inspection" href="http://localhost:8501/inspection" class="glass-soft rounded-xl px-6 py-3.5 font-medium transition hover:bg-white/[0.07]">Go to the inspection queue</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ================= Footer ================= -->
+  <footer class="border-t hair">
+    <div class="mx-auto grid max-w-page gap-10 px-4 py-14 sm:px-8 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="3"/><circle cx="12" cy="12" r="9" fill="none" stroke="#4fc3d9" stroke-width="3" stroke-linecap="round" stroke-dasharray="42 56.5" transform="rotate(-90 12 12)"/></svg>
+          <span class="font-semibold">PLQRA</span>
+        </div>
+        <p class="mt-3 max-w-xs text-sm leading-relaxed text-muted">Production Line Quality Risk Advisor. Decision support only; final inspection decisions stay with the quality engineer.</p>
+      </div>
+      <div>
+        <p class="text-sm font-medium">Analyse</p>
+        <ul class="mt-3 space-y-2 text-sm text-muted">
+          <li><a data-page="dataset" href="#" class="hover:text-ink">Dataset Explorer</a></li>
+          <li><a data-page="statistics" href="#" class="hover:text-ink">Statistical Analysis</a></li>
+          <li><a data-page="models" href="#" class="hover:text-ink">Model Training</a></li>
+        </ul>
+      </div>
+      <div>
+        <p class="text-sm font-medium">Decide</p>
+        <ul class="mt-3 space-y-2 text-sm text-muted">
+          <li><a data-page="prediction" href="#" class="hover:text-ink">Risk Prediction</a></li>
+          <li><a data-page="inspection" href="#" class="hover:text-ink">Inspection Prioritization</a></li>
+          <li><a data-page="explainability" href="#" class="hover:text-ink">Explainability</a></li>
+        </ul>
+      </div>
+      <div>
+        <p class="text-sm font-medium">Project</p>
+        <ul class="mt-3 space-y-2 text-sm text-muted">
+          <li><a data-page="reports" href="#" class="hover:text-ink">Reports and exports</a></li>
+          <li><a href="#developers" class="hover:text-ink">Code and tests</a></li>
+          <li><a href="#faq" class="hover:text-ink">FAQ</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="border-t hair">
+      <div class="mx-auto flex max-w-page flex-col gap-2 px-4 py-6 text-xs text-muted sm:flex-row sm:justify-between sm:px-8">
+        <p>© 2026 Tarun Oli · Production Line Quality Risk Advisor</p>
+        <p>Data: AI4I 2020 Predictive Maintenance Dataset</p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ================= Command palette ================= -->
+  <div id="palette" class="fixed inset-0 z-[60] hidden items-start justify-center bg-black/50 px-4 pt-[14vh]" role="dialog" aria-modal="true" aria-label="Search pages">
+    <div class="glass-strong w-full max-w-xl overflow-hidden rounded-2xl shadow-2xl">
+      <div class="flex items-center gap-3 border-b hair px-4">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6f7884" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="palette-input" class="h-14 flex-1 bg-transparent text-ink placeholder:text-muted focus:outline-none" placeholder="Jump to a page or section" autocomplete="off">
+        <kbd class="rounded-md border hair px-1.5 font-mono text-xs text-muted">Esc</kbd>
+      </div>
+      <ul id="palette-list" class="max-h-[50vh] overflow-y-auto p-2" role="listbox"></ul>
+      <div class="flex gap-4 border-t hair px-4 py-2.5 text-xs text-muted">
+        <span><kbd class="font-mono">↑↓</kbd> move</span><span><kbd class="font-mono">Enter</kbd> open</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Torq, the floating guide (appears once the hero scrolls away) -->
+  <div id="torq-dock" class="pointer-events-none fixed bottom-4 right-4 z-[55] flex translate-y-6 items-end gap-2 opacity-0 transition duration-500 sm:bottom-6 sm:right-6">
+    <div id="torq-bubble" class="glass-strong pointer-events-auto mb-16 max-w-[240px] translate-y-2 rounded-2xl rounded-br-md px-4 py-3 text-sm leading-snug opacity-0 transition duration-300 sm:max-w-[280px]"></div>
+    <div class="pointer-events-auto relative">
+      <button id="torq-close" class="absolute -left-1 -top-1 z-10 hidden h-6 w-6 items-center justify-center rounded-full border hair bg-surface text-xs text-muted hover:text-ink" aria-label="Hide Torq">✕</button>
+      <button id="torq-dock-btn" class="block rounded-3xl" aria-label="Torq, the line inspector. Click for a tip."></button>
+    </div>
+  </div>
+  <button id="torq-recall" class="glass-soft fixed bottom-4 right-4 z-[55] hidden items-center gap-2 rounded-full px-3 py-2 text-xs text-ink2 hover:text-ink sm:bottom-6 sm:right-6" aria-label="Show Torq">
+    <span class="h-2 w-2 rounded-full bg-accent"></span>Torq
+  </button>
+
+  <!-- Toast -->
+  <div id="toast" class="glass-strong pointer-events-none fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 translate-y-4 rounded-xl px-4 py-2.5 text-sm opacity-0 transition">Copied</div>
+
+  <script>
+    // ================= Real results from the trained Random Forest (held-out test set of 2,000 rows) =================
+    const HITS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 47, 48, 49, 50, 51, 51, 52, 53, 54, 55, 55, 56, 57, 57, 57, 57, 57, 57, 57, 57, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 59, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 61, 62, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 64] // cumulative real failures in the top K, K = 1..200
+    const N_FAIL = 68, N_TEST = 2000, PREV = N_FAIL / N_TEST
+    const QUEUE = [{"id": "L48571", "type": "L", "p": 0.9855, "band": "High", "fail": 1, "factor": "Power [W]", "torque": 8.8, "wear": 142, "rpm": 2737}, {"id": "M22857", "type": "M", "p": 0.966111, "band": "High", "fail": 1, "factor": "Power [W]", "torque": 9.7, "wear": 143, "rpm": 2710}, {"id": "M19202", "type": "M", "p": 0.964, "band": "High", "fail": 1, "factor": "Power [W]", "torque": 68.2, "wear": 111, "rpm": 1284}, {"id": "L49624", "type": "L", "p": 0.963278, "band": "High", "fail": 1, "factor": "Power [W]", "torque": 68.2, "wear": 76, "rpm": 1267}, {"id": "M23105", "type": "M", "p": 0.960643, "band": "High", "fail": 1, "factor": "Power [W]", "torque": 68.6, "wear": 111, "rpm": 1303}, {"id": "M23442", "type": "M", "p": 0.956865, "band": "High", "fail": 1, "factor": "Power [W]", "torque": 72.0, "wear": 151, "rpm": 1334}, {"id": "L53258", "type": "L", "p": 0.953516, "band": "High", "fail": 1, "factor": "Wear x torque [min*Nm]", "torque": 59.1, "wear": 203, "rpm": 1339}, {"id": "L53677", "type": "L", "p": 0.953444, "band": "High", "fail": 1, "factor": "Wear x torque [min*Nm]", "torque": 65.3, "wear": 192, "rpm": 1312}]
+    const MODELS = [
+      ['Random Forest', 0.902, 0.896, 0.980, 0.880, '100%', true, 0.025],
+      ['AdaBoost', 0.902, 0.898, 0.980, 0.847, '100%'],
+      ['Decision Tree', 0.874, 0.864, 0.950, 0.880, '100%'],
+      ['SVM (RBF)', 0.665, 0.645, 0.966, 0.574, '92%'],
+      ['Logistic Regression', 0.459, 0.430, 0.939, 0.298, '56%'],
+    ]
+    const TOUR = [
+      ['Overview', 'home', '', 'The command center: the highest-risk observation, its top factor and what the top K would catch.'],
+      ['Risk simulator', 'prediction', 'prediction', 'Move the line conditions and watch the gauge, the band and the inspect-or-not decision change.'],
+      ['Inspection queue', 'inspection', 'inspection', 'Choose a capacity K and get the ranked list, Precision@K and the curve for every K.'],
+      ['Explanations', 'explain_local', 'explainability', 'A SHAP waterfall for any observation shows exactly how each reading moved its score.'],
+      ['Models', 'models', 'models', 'Five models side by side with cross-validated metrics, PR curves and confusion matrices.'],
+    ]
+    const PAGES = [
+      ['Overview', '', 'Command center and highest-risk observation'],
+      ['Dataset Explorer', 'dataset', 'Quality checks, columns, upload your CSV'],
+      ['Statistical Analysis', 'statistics', 'Distributions, correlation, t-tests, chi-square'],
+      ['Model Training & Comparison', 'models', 'Five models, CV metrics, PR curves'],
+      ['Risk Prediction', 'prediction', 'Slider simulator with the risk gauge'],
+      ['Inspection Prioritization', 'inspection', 'Top K queue and Precision@K'],
+      ['Explainability', 'explainability', 'Permutation importance and SHAP'],
+      ['Reports', 'reports', 'CSV and JSON downloads'],
+    ]
+    const SECTIONS = [['Capacity simulator', '#capacity'], ['Product tour', '#tour'], ['For developers', '#developers'], ['Model comparison', '#models'], ['FAQ', '#faq']]
+
+    // ================= Links into the Streamlit app (?app=<url> overrides the default) =================
+    const APP = (new URLSearchParams(location.search).get('app') || 'http://localhost:8501').replace(/\/$/, '')
+    const host = APP.replace(/^https?:\/\//, '')
+    const link = (page) => `${APP}/${page}`
+    document.querySelectorAll('[data-page]').forEach((a) => { a.href = link(a.dataset.page) })
+    document.getElementById('hero-host').textContent = host
+    const $ = (id) => document.getElementById(id)
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    fetch(`${APP}/_stcore/health`, { mode: 'no-cors', cache: 'no-store' })
+      .then(() => { $('status-dot').className = 'h-1.5 w-1.5 rounded-full bg-low'; $('status-short').textContent = 'Live'; $('status-text').textContent = `Advisor running at ${host}` })
+      .catch(() => { $('status-dot').className = 'h-1.5 w-1.5 rounded-full bg-medium'; $('status-short').textContent = 'Offline'; $('status-text').textContent = 'Start it with streamlit run app.py'; setTimeout(() => window.torq?.offline(), 2500) })
+
+    // Round like Python's "{:.1%}" so figures match the dashboard and the report
+    const pct = (x) => `${(Math.floor(x * 1000 + 0.5 - 1e-9) / 10).toFixed(1)}%`
+    const bandColor = (p) => (p >= 0.5 ? '#e2685f' : p >= 0.2 ? '#d6a54a' : '#46b27f')
+
+    // ================= Toast and copy =================
+    let toastT
+    function toast(msg) {
+      const t = $('toast'); t.textContent = msg
+      t.classList.remove('opacity-0', 'translate-y-4'); clearTimeout(toastT)
+      toastT = setTimeout(() => t.classList.add('opacity-0', 'translate-y-4'), 1600)
+    }
+    const copy = (text, msg) => navigator.clipboard?.writeText(text).then(() => { toast(msg); window.torq?.copied() }, () => toast('Copy not allowed here'))
+    document.querySelectorAll('.copy').forEach((b) => b.addEventListener('click', () => copy(b.dataset.copy, 'Command copied')))
+
+    // ================= Nav: scroll progress and solid background after scrolling =================
+    addEventListener('scroll', () => {
+      const h = document.documentElement
+      $('progress').style.width = `${(h.scrollTop / (h.scrollHeight - h.clientHeight)) * 100}%`
+      $('nav').classList.toggle('glass-strong', h.scrollTop > 40)
+    }, { passive: true })
+
+    // ================= Pointer highlights =================
+    document.querySelectorAll('.spot').forEach((el) => el.addEventListener('pointermove', (e) => {
+      const r = el.getBoundingClientRect()
+      el.style.setProperty('--x', `${e.clientX - r.left}px`); el.style.setProperty('--y', `${e.clientY - r.top}px`)
+    }))
+    const hero = $('hero'), heroSpot = $('hero-spot'), tilt = $('tilt')
+    hero.addEventListener('pointermove', (e) => {
+      const r = hero.getBoundingClientRect()
+      heroSpot.style.setProperty('--x', `${e.clientX - r.left}px`); heroSpot.style.setProperty('--y', `${e.clientY - r.top}px`)
+      heroSpot.style.opacity = 1
+      if (reduced || e.pointerType !== 'mouse') return
+      const t = tilt.getBoundingClientRect()
+      const rx = ((e.clientY - t.top) / t.height - 0.5) * -4, ry = ((e.clientX - t.left) / t.width - 0.5) * 5
+      tilt.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`
+    })
+    hero.addEventListener('pointerleave', () => { heroSpot.style.opacity = 0; tilt.style.transform = '' })
+
+    // ================= Hero queue and gauge =================
+    const queue = $('queue')
+    const factorName = (f) => f.replace(/ \[.*\]$/, '').replace(' x ', ' × ')
+    QUEUE.forEach((q, i) => {
+      const li = document.createElement('li')
+      li.className = 'queue-row grid cursor-pointer grid-cols-[28px_1fr_1.3fr_60px] items-center gap-3 px-5 py-2.5 text-sm transition hover:bg-white/[0.04]'
+      li.setAttribute('role', 'option'); li.tabIndex = 0
+      li.innerHTML = `<span class="num font-mono text-muted">${i + 1}</span>
+        <span class="flex items-center gap-2"><span class="sel h-4 w-0.5 rounded bg-accent opacity-0"></span><span class="font-mono">${q.id}</span><span class="text-xs text-muted">${q.type}</span></span>
+        <span class="flex items-center gap-3"><span class="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.08]"><span class="block h-full rounded-full" style="width:${q.p * 100}%;background:${bandColor(q.p)}"></span></span><span class="num w-12 text-right font-mono text-xs text-ink2">${pct(q.p)}</span></span>
+        <span class="text-right text-xs ${q.fail ? 'text-high' : 'text-muted'}">${q.fail ? 'Failed' : 'OK'}</span>`
+      li.addEventListener('click', () => select(i, true))
+      li.addEventListener('mouseenter', () => select(i, true))
+      li.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); queue.children[Math.min(i + 1, QUEUE.length - 1)].focus(); select(Math.min(i + 1, QUEUE.length - 1), true) }
+        if (e.key === 'ArrowUp') { e.preventDefault(); queue.children[Math.max(i - 1, 0)].focus(); select(Math.max(i - 1, 0), true) }
+      })
+      queue.appendChild(li)
+    })
+    function select(i, user) {
+      const q = QUEUE[i]
+      if (user) window.torq?.row(q, i)
+      ;[...queue.children].forEach((li, j) => li.setAttribute('aria-selected', j === i))
+      $('gauge-ring').style.strokeDashoffset = 377 * (1 - q.p); $('gauge-ring').style.stroke = bandColor(q.p)
+      $('gauge-value').textContent = pct(q.p)
+      $('gauge').setAttribute('aria-label', `${q.band} risk, ${pct(q.p)}`)
+      $('q-id').textContent = q.id; $('q-type').textContent = q.type
+      $('q-band').textContent = `${q.band} risk · #${i + 1} of 2,000`
+      $('q-torque').textContent = `${q.torque} Nm`; $('q-wear').textContent = `${q.wear} min`
+      $('q-rpm').textContent = `${q.rpm.toLocaleString('en-US')} rpm`; $('q-factor').textContent = factorName(q.factor)
+    }
+    setTimeout(() => select(0), 250)
+
+    // ================= Counters =================
+    function count(el) {
+      const end = +el.dataset.count, fmt = el.dataset.format, t0 = performance.now(), dur = reduced ? 0 : 1400
+      const show = (v) => { el.textContent = fmt === 'int' ? Math.round(v).toLocaleString('en-US') : v.toFixed(+fmt) }
+      const step = (t) => { const p = dur ? Math.min((t - t0) / dur, 1) : 1; show(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(step) }
+      requestAnimationFrame(step)
+    }
+
+    // ================= Mini bars in the bento card (real Precision@K for K = 10..200) =================
+    $('mini-bars').innerHTML = [10, 25, 40, 50, 60, 68, 80, 100, 125, 150, 175, 200].map((K) => {
+      const p = HITS[K - 1] / K
+      return `<div class="flex flex-1 flex-col items-center gap-1.5"><div class="w-full rounded-t-md ${K === 25 ? 'bg-accent' : 'bg-white/15'}" style="height:${Math.max(6, p * 88)}px"></div><span class="font-mono text-[10px] text-muted">${K}</span></div>`
+    }).join('')
+
+    // ================= Product tour (auto-advances, pauses on hover) =================
+    const tabs = $('tabs'), img = $('tour-img'), frame = $('tour-frame')
+    let tourI = 0, tourTimer
+    TOUR.forEach(([name, file], i) => {
+      const b = document.createElement('button')
+      b.className = 'tab relative overflow-hidden whitespace-nowrap rounded-lg px-4 py-2 text-ink2 transition hover:text-ink'
+      b.innerHTML = `${name}<span class="bar absolute inset-x-2 bottom-0.5 h-px bg-accent"></span>`
+      b.setAttribute('role', 'tab')
+      b.addEventListener('click', () => tour(i))
+      b.querySelector('.bar').addEventListener('animationend', () => tour((tourI + 1) % TOUR.length))
+      tabs.appendChild(b)
+      new Image().src = `assets/${file}.webp`
+    })
+    function tour(i) {
+      tourI = i
+      const [name, file, page, text] = TOUR[i]
+      ;[...tabs.children].forEach((b, j) => {
+        b.setAttribute('aria-selected', j === i)
+        const bar = b.querySelector('.bar'); bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = ''
+      })
+      img.style.opacity = 0
+      setTimeout(() => { img.src = `assets/${file}.webp`; img.alt = `${name} page of the advisor`; img.style.opacity = 1 }, 180)
+      $('tour-url').textContent = `${host}/${page}`
+      $('tour-open').href = link(page)
+      $('tour-caption').textContent = text
+    }
+    frame.addEventListener('mouseenter', () => tabs.classList.add('tour-paused'))
+    frame.addEventListener('mouseleave', () => tabs.classList.remove('tour-paused'))
+    if (reduced) tabs.style.setProperty('--dur', '9999s')
+    tour(0)
+
+    // ================= Capacity slider and chart =================
+    const svg = $('chart'), kIn = $('k')
+    const X = (k) => 52 + ((k - 1) / 199) * 488, Y = (p) => 236 - p * 216
+    const prec = HITS.map((h, i) => h / (i + 1))
+    const line = prec.map((p, i) => `${X(i + 1).toFixed(1)},${Y(p).toFixed(1)}`).join(' ')
+    let grid = ''
+    for (const v of [0, 0.25, 0.5, 0.75, 1]) grid += `<line x1="52" x2="540" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,0.07)"/><text x="44" y="${Y(v) + 4}" text-anchor="end">${v * 100}%</text>`
+    for (const k of [1, 50, 100, 150, 200]) grid += `<text x="${X(k)}" y="262" text-anchor="middle">${k}</text>`
+    svg.innerHTML = `<defs><linearGradient id="area" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#4fc3d9" stop-opacity=".22"/><stop offset="1" stop-color="#4fc3d9" stop-opacity="0"/></linearGradient></defs>
+      <g font-family="IBM Plex Mono" font-size="11" fill="#6f7884">${grid}</g>
+      <line x1="52" x2="540" y1="${Y(PREV)}" y2="${Y(PREV)}" stroke="#6f7884" stroke-dasharray="4 4"/>
+      <polygon points="52,236 ${line} 540,236" fill="url(#area)"/>
+      <polyline points="${line}" fill="none" stroke="#4fc3d9" stroke-width="2.5" stroke-linejoin="round"/>
+      <line id="m-line" y1="20" y2="236" stroke="rgba(255,255,255,0.25)"/>
+      <circle id="m-dot" r="6" fill="#07090c" stroke="#4fc3d9" stroke-width="2.5"/>
+      <g id="m-tag" font-family="IBM Plex Mono" font-size="12"><rect rx="6" height="24" fill="#181c23" stroke="rgba(255,255,255,0.12)"/><text fill="#eef1f4" y="16"></text></g>`
+    function setK(K) {
+      K = Math.max(1, Math.min(200, Math.round(K))); kIn.value = K
+      const h = HITS[K - 1], p = h / K
+      kIn.style.setProperty('--fill', `${((K - 1) / 199) * 100}%`)
+      $('k-val').textContent = K; $('k-k').textContent = K; $('k-hits').textContent = h
+      $('k-prec').textContent = `${Math.round(p * 100)}%`; $('k-rand').textContent = (K * PREV).toFixed(1)
+      const x = X(K), y = Y(p)
+      $('m-line').setAttribute('x1', x); $('m-line').setAttribute('x2', x)
+      $('m-dot').setAttribute('cx', x); $('m-dot').setAttribute('cy', y)
+      const tag = $('m-tag'), t = tag.querySelector('text'), r = tag.querySelector('rect')
+      t.textContent = `${h} of ${K}`
+      const w = t.getComputedTextLength() + 20, tx = Math.min(Math.max(x + 12, 56), 540 - w), ty = y < 60 ? y + 14 : y - 36
+      r.setAttribute('width', w); t.setAttribute('x', 10); tag.setAttribute('transform', `translate(${tx},${ty})`)
+      document.querySelectorAll('.k-preset').forEach((b) => b.classList.toggle('!border-accent', +b.dataset.k === K))
+    }
+    kIn.addEventListener('input', () => { setK(+kIn.value); window.torq?.k(+kIn.value) })
+    document.querySelectorAll('.k-preset').forEach((b) => b.addEventListener('click', () => { setK(+b.dataset.k); window.torq?.k(+b.dataset.k) }))
+    const scrub = (e) => { const r = svg.getBoundingClientRect(); const vx = ((e.clientX - r.left) / r.width) * 560; setK(1 + ((vx - 52) / 488) * 199) }
+    svg.addEventListener('pointerdown', (e) => { svg.setPointerCapture(e.pointerId); scrub(e) })
+    svg.addEventListener('pointermove', (e) => { if (e.buttons) { scrub(e); window.torq?.k(+kIn.value) } })
+    setK(25)
+
+    // ================= Code tabs (excerpts from the project's src/ package) =================
+    const CODE = {
+      'data.py': `<span class="k">def</span> <span class="f">add_features</span>(df):
+    <span class="s">"""Adds the engineered features; used identically for training and scoring."""</span>
+    out = df.copy()
+    out[<span class="s">"Temp difference [K]"</span>] = out[<span class="s">"Process temperature [K]"</span>] - out[<span class="s">"Air temperature [K]"</span>]
+    out[<span class="s">"Power [W]"</span>] = out[<span class="s">"Torque [Nm]"</span>] * out[<span class="s">"Rotational speed [rpm]"</span>] * <span class="n">2</span> * np.pi / <span class="n">60</span>
+    out[<span class="s">"Wear x torque [min*Nm]"</span>] = out[<span class="s">"Tool wear [min]"</span>] * out[<span class="s">"Torque [Nm]"</span>]
+    <span class="k">return</span> out`,
+      'models.py': `<span class="k">def</span> <span class="f">make_pipeline</span>(estimator):
+    <span class="s">"""Preprocessing and model in one Pipeline, so scaling is learned from training rows only."""</span>
+    <span class="k">return</span> Pipeline([(<span class="s">"prep"</span>, make_preprocessor()), (<span class="s">"model"</span>, clone(estimator))])
+
+cv = StratifiedKFold(n_splits=<span class="n">5</span>, shuffle=<span class="k">True</span>, random_state=RANDOM_STATE)
+res = cross_validate(make_pipeline(estimator), X_train, y_train, cv=cv,
+                     scoring={<span class="s">"ap"</span>: <span class="s">"average_precision"</span>, <span class="s">"f1"</span>: <span class="s">"f1"</span>, <span class="s">"auc"</span>: <span class="s">"roc_auc"</span>})`,
+      'ranking.py': `<span class="k">def</span> <span class="f">rank_by_risk</span>(scores):
+    <span class="s">"""Indices from highest to lowest risk. A stable sort keeps ties in their original order."""</span>
+    <span class="k">return</span> np.argsort(-np.asarray(scores, dtype=float), kind=<span class="s">"stable"</span>)
+
+
+<span class="k">def</span> <span class="f">precision_at_k</span>(y_true, scores, k):
+    <span class="s">"""Precision@K = actual failures among the top K ranked observations / K (PRD 12.3)."""</span>
+    y = np.asarray(y_true)
+    top = rank_by_risk(scores)[:k]
+    hits = <span class="f">int</span>(y[top].sum())
+    <span class="k">return</span> {<span class="s">"k"</span>: k, <span class="s">"hits"</span>: hits, <span class="s">"precision"</span>: hits / k}`,
+    }
+    const codeTabs = $('code-tabs'), code = $('code')
+    Object.keys(CODE).forEach((name, i) => {
+      const b = document.createElement('button')
+      b.className = 'code-tab border-b-2 border-transparent px-4 py-3 text-muted transition hover:text-ink2'
+      b.textContent = `src/${name}`; b.setAttribute('role', 'tab')
+      b.addEventListener('click', () => showCode(name))
+      codeTabs.appendChild(b)
+    })
+    let codeName
+    function showCode(name) {
+      codeName = name; code.innerHTML = CODE[name]
+      ;[...codeTabs.children].forEach((b) => b.setAttribute('aria-selected', b.textContent === `src/${name}`))
+    }
+    document.querySelector('.copy-code').addEventListener('click', () => copy(code.textContent, `src/${codeName} copied`))
+    showCode('data.py')
+
+    // ================= Terminal (types when it scrolls into view) =================
+    const TERM = [
+      ['cmd', 'pip install -r requirements.txt'],
+      ['out', 'Successfully installed streamlit scikit-learn shap plotly ...'],
+      ['cmd', 'pytest -q'],
+      ['ok', '15 passed'],
+      ['cmd', 'streamlit run app.py'],
+      ['out', ''],
+      ['out', '  You can now view your Streamlit app in your browser.'],
+      ['out', ''],
+      ['link', '  Local URL: http://localhost:8501'],
+    ]
+    let termRun = 0
+    async function typeTerm() {
+      const run = ++termRun, term = $('term'); term.innerHTML = ''
+      const wait = (ms) => new Promise((r) => setTimeout(r, reduced ? 0 : ms))
+      for (const [kind, text] of TERM) {
+        if (run !== termRun) return
+        const row = document.createElement('div'); term.appendChild(row)
+        if (kind === 'cmd') {
+          row.innerHTML = '<span class="text-accent">$ </span><span class="t text-ink"></span><span class="caret">▍</span>'
+          const t = row.querySelector('.t')
+          for (const ch of text) { if (run !== termRun) return; t.textContent += ch; await wait(28) }
+          await wait(350); row.querySelector('.caret').remove()
+        } else {
+          row.className = kind === 'ok' ? 'text-low' : kind === 'link' ? 'text-ink' : 'text-muted'
+          row.textContent = text || ' '; await wait(160)
+        }
+      }
+      const end = document.createElement('div'); end.innerHTML = '<span class="text-accent">$ </span><span class="caret">▍</span>'; term.appendChild(end)
+    }
+    $('replay').addEventListener('click', typeTerm)
+
+    // ================= Model table with sorting =================
+    let sortCol = 1
+    function renderModels() {
+      const rows = [...MODELS].sort((a, b) => b[sortCol] - a[sortCol])
+      $('model-rows').innerHTML = rows.map(([name, cv, ap, auc, f1, p25, best, sd]) => `
+        <tr class="border-b hair transition last:border-0 hover:bg-white/[0.03] ${best ? 'bg-white/[0.04] text-ink' : ''}">
+          <td class="px-6 py-4 font-sans"><span class="flex items-center gap-2">${best ? '<span class="h-2 w-2 rounded-full bg-accent"></span>' : '<span class="w-2"></span>'}${name}${best ? '<span class="ml-1 rounded-md border border-accent/30 bg-accent/10 px-1.5 text-xs text-accent">selected</span>' : ''}</span></td>
+          <td class="px-4 py-4"><span class="flex items-center gap-3"><span class="h-1.5 w-40 overflow-hidden rounded-full bg-white/[0.08]"><span class="block h-full rounded-full ${best ? 'bg-accent' : 'bg-white/30'}" style="width:${cv * 100}%"></span></span>${cv.toFixed(3)}${sd ? `<span class="text-muted"> ± ${sd.toFixed(3)}</span>` : ''}</span></td>
+          <td class="px-4 py-4 text-right ${sortCol === 2 ? 'text-ink' : ''}">${ap.toFixed(3)}</td>
+          <td class="px-4 py-4 text-right ${sortCol === 3 ? 'text-ink' : ''}">${auc.toFixed(3)}</td>
+          <td class="px-4 py-4 text-right ${sortCol === 4 ? 'text-ink' : ''}">${f1.toFixed(3)}</td>
+          <td class="px-6 py-4 text-right">${p25}</td>
+        </tr>`).join('')
+      document.querySelectorAll('.sort').forEach((b) => b.classList.toggle('bg-white/[0.08]', +b.dataset.sort === sortColBtn))
+    }
+    // button data-sort values map to array columns: CV AP = 1, ROC AUC = 3, F1 = 4
+    const SORT_MAP = { 1: 1, 4: 3, 5: 4 }
+    let sortColBtn = 1
+    document.querySelectorAll('.sort').forEach((b) => b.addEventListener('click', () => { sortColBtn = +b.dataset.sort; sortCol = SORT_MAP[sortColBtn]; renderModels() }))
+    renderModels()
+
+    // ================= Command palette =================
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform); if (isMac) $('mod').textContent = '⌘'
+    const pal = $('palette'), palIn = $('palette-input'), palList = $('palette-list')
+    const ITEMS = [...PAGES.map(([t, p, d]) => ({ t, d, group: 'Open in the advisor', go: () => { location.href = link(p) } })),
+                   ...SECTIONS.map(([t, h]) => ({ t, d: 'On this page', group: 'Jump to', go: () => { closePal(); document.querySelector(h).scrollIntoView() } }))]
+    let palSel = 0, palItems = ITEMS
+    function renderPal() {
+      const q = palIn.value.trim().toLowerCase()
+      palItems = ITEMS.filter((it) => (it.t + ' ' + it.d).toLowerCase().includes(q))
+      palSel = Math.min(palSel, Math.max(palItems.length - 1, 0))
+      let last = ''
+      palList.innerHTML = palItems.length ? palItems.map((it, i) => {
+        const head = it.group !== last ? `<li class="px-3 pb-1 pt-3 text-xs text-muted">${(last = it.group)}</li>` : ''
+        return `${head}<li role="option" data-i="${i}" aria-selected="${i === palSel}" class="flex cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 ${i === palSel ? 'bg-white/[0.08]' : ''}">
+          <span><span class="text-sm text-ink">${it.t}</span><span class="ml-2 text-xs text-muted">${it.d}</span></span>${i === palSel ? '<span class="font-mono text-xs text-muted">↵</span>' : ''}</li>`
+      }).join('') : '<li class="px-3 py-6 text-center text-sm text-muted">No matches</li>'
+      palList.querySelectorAll('[data-i]').forEach((li) => {
+        li.addEventListener('mousemove', () => { if (palSel !== +li.dataset.i) { palSel = +li.dataset.i; renderPal() } })
+        li.addEventListener('click', () => palItems[+li.dataset.i].go())
+      })
+    }
+    function openPal() { window.torq?.palette(); pal.classList.remove('hidden'); pal.classList.add('flex'); palIn.value = ''; palSel = 0; renderPal(); palIn.focus() }
+    function closePal() { pal.classList.add('hidden'); pal.classList.remove('flex') }
+    $('open-palette').addEventListener('click', openPal)
+    pal.addEventListener('click', (e) => { if (e.target === pal) closePal() })
+    palIn.addEventListener('input', () => { palSel = 0; renderPal() })
+    addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); pal.classList.contains('hidden') ? openPal() : closePal() }
+      if (pal.classList.contains('hidden')) return
+      if (e.key === 'Escape') closePal()
+      if (e.key === 'ArrowDown') { e.preventDefault(); palSel = Math.min(palSel + 1, palItems.length - 1); renderPal() }
+      if (e.key === 'ArrowUp') { e.preventDefault(); palSel = Math.max(palSel - 1, 0); renderPal() }
+      if (e.key === 'Enter' && palItems[palSel]) palItems[palSel].go()
+    })
+
+    // ================= Reveal, counters and terminal on scroll =================
+    const io = new IntersectionObserver((es) => es.forEach((e) => {
+      if (!e.isIntersecting) return
+      e.target.classList.add('in'); io.unobserve(e.target)
+      e.target.querySelectorAll?.('[data-count]').forEach(count)
+      if (e.target.contains($('term'))) typeTerm()
+    }), { threshold: 0.15 })
+    document.querySelectorAll('.reveal').forEach((el) => io.observe(el))
+  </script>
+
+  <script>
+    // ================= Torq: a line-inspector robot that guides the page =================
+    // Hard hat (shop floor), risk-gauge dial on the chest (the product's signature), magnifier (inspection),
+    // beacon on the hat that shows whether the advisor is running. Eyes follow the pointer.
+    ;(() => {
+      const MOODS = {
+        idle:     { eye: '#4fc3d9', h: 14, mouth: 'M53 76 Q60 80 67 76', dial: '#4fc3d9' },
+        happy:    { eye: '#4fc3d9', h: 6,  mouth: 'M52 74 Q60 83 68 74', dial: '#46b27f' },
+        alert:    { eye: '#e2685f', h: 16, mouth: 'M56 78 Q60 72 64 78 Q60 81 56 78', dial: '#e2685f' },
+        thinking: { eye: '#d6a54a', h: 11, mouth: 'M54 77 L66 76', dial: '#d6a54a' },
+      }
+      const svgFor = (size) => `
+        <svg class="torq" width="${size}" height="${size * 1.25}" viewBox="0 0 120 150" aria-hidden="true">
+          <g class="torq-float">
+            <!-- treads -->
+            <rect x="30" y="128" width="60" height="14" rx="7" fill="#20252d" stroke="rgba(255,255,255,.12)"/>
+            <g fill="#3a414b"><circle cx="40" cy="135" r="3.2"/><circle cx="53" cy="135" r="3.2"/><circle cx="67" cy="135" r="3.2"/><circle cx="80" cy="135" r="3.2"/></g>
+            <!-- left arm -->
+            <rect x="20" y="96" width="12" height="24" rx="6" fill="#1b2027" stroke="rgba(255,255,255,.12)"/>
+            <!-- right arm with magnifier -->
+            <g class="arm-r">
+              <rect x="88" y="96" width="22" height="11" rx="5.5" fill="#1b2027" stroke="rgba(255,255,255,.12)"/>
+              <line x1="106" y1="100" x2="112" y2="88" stroke="#a3abb6" stroke-width="3.5" stroke-linecap="round"/>
+              <circle cx="114" cy="80" r="9" fill="rgba(79,195,217,.16)" stroke="#c8ced6" stroke-width="3"/>
+              <path d="M109 77 Q111 74 114 74" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="1.6" stroke-linecap="round"/>
+            </g>
+            <!-- body -->
+            <rect x="30" y="90" width="60" height="42" rx="15" fill="#151a20" stroke="rgba(255,255,255,.14)"/>
+            <rect x="34" y="93" width="52" height="8" rx="4" fill="rgba(255,255,255,.05)"/>
+            <!-- chest risk dial -->
+            <circle cx="60" cy="113" r="11" fill="#0b0e12" stroke="rgba(255,255,255,.08)" stroke-width="4"/>
+            <circle class="dial" cx="60" cy="113" r="11" fill="none" stroke="#4fc3d9" stroke-width="4" stroke-linecap="round"
+                    stroke-dasharray="69.1" stroke-dashoffset="17" transform="rotate(-90 60 113)"/>
+            <text class="dial-txt" x="60" y="116" text-anchor="middle" font-family="IBM Plex Mono" font-size="8" fill="#eef1f4">75</text>
+            <!-- neck -->
+            <rect x="52" y="84" width="16" height="8" rx="3" fill="#20252d"/>
+            <!-- head -->
+            <g class="head">
+              <rect x="22" y="34" width="76" height="54" rx="24" fill="#1b2027" stroke="rgba(255,255,255,.16)"/>
+              <rect x="30" y="50" width="60" height="32" rx="16" fill="#06080b"/>
+              <rect x="30" y="50" width="60" height="32" rx="16" fill="none" stroke="rgba(79,195,217,.18)"/>
+              <g class="lids"><g class="eyes">
+                <rect class="eye" x="44" y="59" width="9" height="14" rx="4.5" fill="#4fc3d9"/>
+                <rect class="eye" x="67" y="59" width="9" height="14" rx="4.5" fill="#4fc3d9"/>
+              </g></g>
+              <path class="mouth" d="M53 76 Q60 80 67 76" fill="none" stroke="#a3abb6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- hard hat -->
+              <path d="M26 42 C26 14 94 14 94 42 Z" fill="#d6a54a"/>
+              <path d="M52 19 Q60 15 68 19 L66 40 L54 40 Z" fill="#e6b965"/>
+              <rect x="16" y="39" width="88" height="7" rx="3.5" fill="#b98a39"/>
+              <!-- beacon -->
+              <rect x="56" y="10" width="8" height="6" rx="2" fill="#20252d"/>
+              <circle class="beacon" cx="60" cy="8" r="4" fill="#6f7884"/>
+            </g>
+          </g>
+        </svg>`
+
+      const heroWrap = document.getElementById('torq-hero'), heroBtn = document.getElementById('torq-hero-btn'), heroBubble = document.getElementById('torq-hero-bubble')
+      const dock = document.getElementById('torq-dock'), dockBtn = document.getElementById('torq-dock-btn'), bubble = document.getElementById('torq-bubble')
+      const closeBtn = document.getElementById('torq-close'), recall = document.getElementById('torq-recall')
+      heroBtn.innerHTML = svgFor(96); dockBtn.innerHTML = svgFor(innerWidth < 640 ? 64 : 84)
+      heroBtn.classList.add('torq-btn'); dockBtn.classList.add('torq-btn')
+      const bots = [heroBtn.querySelector('.torq'), dockBtn.querySelector('.torq')]
+      const reducedM = matchMedia('(prefers-reduced-motion: reduce)').matches
+
+      let hidden = false
+      try { hidden = localStorage.getItem('torq-hidden') === '1' } catch (e) {}
+      let docked = false
+
+      // ---------- Look, mood, dial ----------
+      function mood(name) {
+        const m = MOODS[name]
+        bots.forEach((b) => {
+          b.querySelectorAll('.eye').forEach((e) => { e.setAttribute('fill', m.eye); e.setAttribute('height', m.h); e.setAttribute('y', 66 - m.h / 2) })
+          b.querySelector('.mouth').setAttribute('d', m.mouth)
+          b.querySelector('.dial').style.stroke = m.dial
+        })
+      }
+      function dial(p) {
+        bots.forEach((b) => {
+          b.querySelector('.dial').style.strokeDashoffset = 69.1 * (1 - p)
+          b.querySelector('.dial-txt').textContent = Math.round(p * 100)
+        })
+      }
+      function act(cls) {
+        if (reducedM) return
+        bots.forEach((b) => { b.classList.remove(cls); void b.getBoundingClientRect(); b.classList.add(cls) })
+        setTimeout(() => bots.forEach((b) => b.classList.remove(cls)), 950)
+      }
+      addEventListener('pointermove', (e) => {
+        bots.forEach((b) => {
+          const r = b.getBoundingClientRect(); if (!r.width) return
+          const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height * 0.4)
+          const d = Math.hypot(dx, dy) || 1
+          b.querySelector('.eyes').style.transform = `translate(${(dx / d) * Math.min(6, d / 40)}px, ${(dy / d) * Math.min(3.5, d / 60)}px)`
+        })
+      }, { passive: true })
+      ;(function blinkLoop() {
+        setTimeout(() => { act('blink'); blinkLoop() }, 2600 + Math.random() * 3400)
+      })()
+
+      // ---------- Speech ----------
+      let sayT, moodT
+      function say(text, m = 'idle', ms = 5200) {
+        const target = docked ? bubble : heroBubble
+        ;[bubble, heroBubble].forEach((el) => { if (el !== target) el.classList.add('opacity-0', 'translate-y-2') })
+        if (hidden && docked) return
+        target.innerHTML = `<span class="mb-1 block text-xs text-accent">Torq</span>${text}`
+        target.classList.remove('opacity-0', 'translate-y-2')
+        mood(m); clearTimeout(sayT); clearTimeout(moodT)
+        sayT = setTimeout(() => target.classList.add('opacity-0', 'translate-y-2'), ms)
+        moodT = setTimeout(() => mood('idle'), ms + 400)
+      }
+
+      // ---------- Tips on click ----------
+      const TIPS = [
+        ['I’m Torq. I read every sensor log on the line so your team only checks the parts that matter.', 'happy'],
+        ['Failures are only 3.39% of observations. Checking at random finds about one in thirty.', 'thinking'],
+        ['With K = 25, every one of my top 25 picks was a real failure on data I had never seen.', 'happy'],
+        ['I never peek at the failure-mode flags. They give the answer away, so they are excluded.', 'idle'],
+        ['Press Ctrl K (or ⌘K) and type a page name to jump straight into the advisor.', 'idle'],
+        ['Rotational speed and the temperature difference drive my scores more than anything else.', 'thinking'],
+      ]
+      let tip = 0
+      function nextTip() { const [t, m] = TIPS[tip++ % TIPS.length]; act('wave'); act('hop'); say(t, m) }
+      heroBtn.addEventListener('click', nextTip)
+      dockBtn.addEventListener('click', nextTip)
+
+      // ---------- Hero / dock hand-off ----------
+      function showDock(on) {
+        docked = on
+        const visible = on && !hidden
+        dock.classList.toggle('opacity-0', !visible); dock.classList.toggle('translate-y-6', !visible)
+        dock.classList.toggle('pointer-events-none', !visible)
+        recall.classList.toggle('hidden', !(on && hidden)); recall.classList.toggle('flex', on && hidden)
+        closeBtn.classList.toggle('hidden', !visible); closeBtn.classList.toggle('flex', visible)
+        heroBubble.classList.add('opacity-0', 'translate-y-2'); bubble.classList.add('opacity-0', 'translate-y-2')
+      }
+      new IntersectionObserver(([e]) => showDock(!e.isIntersecting || innerWidth < 640), { threshold: 0 }).observe(document.getElementById('tilt'))
+      closeBtn.addEventListener('click', () => { hidden = true; try { localStorage.setItem('torq-hidden', '1') } catch (e) {} showDock(docked) })
+      recall.addEventListener('click', () => { hidden = false; try { localStorage.removeItem('torq-hidden') } catch (e) {} showDock(docked); say('Back on shift. Click me any time for a tip.', 'happy') })
+
+      // ---------- Section commentary (each once) ----------
+      const LINES = {
+        features: ['Every card here opens that page in the advisor. Try the inspection one.', 'idle'],
+        tour: ['This is the real dashboard. Hover the screen to pause the tour.', 'happy'],
+        capacity: ['Drag K and I’ll tell you how many real failures we catch.', 'thinking'],
+        developers: ['It’s all plain Python. Copy any snippet with one click.', 'idle'],
+        models: ['Random Forest won on cross-validated average precision: 0.902.', 'happy'],
+        faq: ['Questions? Click one and I’ll stay out of the way.', 'idle'],
+      }
+      const said = new Set()
+      const secIO = new IntersectionObserver((es) => es.forEach((e) => {
+        const id = e.target.id
+        if (e.isIntersecting && docked && !said.has(id)) { said.add(id); say(...LINES[id]) }
+      }), { threshold: 0.45 })
+      Object.keys(LINES).forEach((id) => { const el = document.getElementById(id); if (el) secIO.observe(el) })
+
+      // ---------- Reactions to the page ----------
+      let rowT, kT, lastK = 25
+      window.torq = {
+        row(q, i) {
+          dial(q.p)
+          clearTimeout(rowT)
+          rowT = setTimeout(() => {
+            const m = q.p >= 0.5 ? 'alert' : q.p >= 0.2 ? 'thinking' : 'happy'
+            say(`<span class="font-mono">${q.id}</span> is at ${pct(q.p)} risk, rank #${i + 1}. ${q.p >= 0.5 ? 'Inspect it first.' : 'It can wait.'} Biggest push: ${q.factor.replace(/ \[.*\]$/, '').replace(' x ', ' × ')}.`, m, 4200)
+          }, 220)
+        },
+        k(K) {
+          const h = HITS[K - 1], p = h / K
+          dial(p)
+          clearTimeout(kT)
+          kT = setTimeout(() => {
+            if (K === lastK) return
+            lastK = K
+            const rand = (K * PREV).toFixed(1)
+            if (p >= 0.9) say(`K = ${K}: ${h} of ${K} are real failures. Random picks would find ${rand}.`, 'happy', 4200)
+            else if (p >= 0.5) say(`K = ${K}: ${h} real failures, ${Math.round(p * 100)}% precision. Still ${(p / PREV).toFixed(1)}× better than random.`, 'thinking', 4200)
+            else say(`K = ${K}: only ${Math.round(p * 100)}% hit rate now. There are just 68 failures, so a smaller K is enough.`, 'alert', 4600)
+          }, 450)
+        },
+        copied() { act('hop'); say('Copied. Paste it in a terminal inside the project folder.', 'happy', 3200) },
+        palette() { say('Type a page name and press Enter. I’ll take you there.', 'idle', 3000) },
+        offline() { say('The advisor isn’t running yet. Start it with <span class="font-mono">streamlit run app.py</span>.', 'alert', 6500) },
+      }
+
+      // ---------- Hello ----------
+      mood('idle'); dial(1)
+      const small = innerWidth < 640
+      setTimeout(() => {
+        act('wave')
+        if (small) say('Hi, I’m Torq. Tap me for tips.', 'happy', 3000)
+        else say('Hi, I’m Torq, your line inspector. Hover a row in the queue and I’ll explain the score.', 'happy', 6000)
+      }, small ? 2200 : 1300)
+    })()
+  </script>
+</body>
+</html>
